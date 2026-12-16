@@ -1,0 +1,40 @@
+# Windowseat config. Holds no secrets: keys are in Windows Credential Manager.
+# Add an account with:  windowseat ai add
+accounts: {}
+
+# Format is account:model. The first is used. The next ones are tried only if it fails.
+# A fallback on another account sends the same screen content to a second company.
+roles: {}
+
+limits:
+  max_steps: 60            # then it stops and asks whether to continue
+  max_seconds: 600
+
+usage:
+  show: tokens_and_cost    # tokens | tokens_and_cost | off
+  warn_job_tokens: 200000
+  stop_job_tokens: 500000  # pauses and asks
+  daily_budget_usd: 2.00   # pauses and asks. Only counts models with a known price.
+
+voice:
+  hotkey: ctrl+alt+space
+  stt: local
+
+safety:
+  mode: confirm            # dry_run | confirm
+  new_apps: ask
+  admin: ask
+  new_sites: ask
+  allowed_apps: [notepad.exe, msedge.exe, explorer.exe]
+  allowed_sites: []
+  blocked_apps: [regedit.exe, powershell.exe, cmd.exe, WindowsTerminal.exe]  # add your password manager
+  blocked_sites: []        # add your bank, payroll, HR
+  folders: [~/Documents, ~/Downloads, ~/Desktop]
+  file_changes: ask_per_job
+  scripts: ask
+  admin_scripts: block
+  backup_days: 30
+
+connections:
+  email: none
+  calendar: none

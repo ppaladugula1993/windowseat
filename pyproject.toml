@@ -12,7 +12,8 @@ dependencies = [
 [project.optional-dependencies]
 azure = ["azure-identity"]    # Microsoft Entra login (login: azure)
 vertex = ["google-auth"]      # Google Vertex AI
-dev = ["pytest"]
+all = ["azure-identity", "google-auth", "boto3"]   # what the installer bundles
+dev = ["pytest", "pyinstaller"]
 
 [project.scripts]
 windowseat = "windowseat.cli:main"

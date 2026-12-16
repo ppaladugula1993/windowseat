@@ -441,6 +441,30 @@ def cmd_usage(args) -> int:
     return 0
 
 
+def cmd_forget(args) -> int:
+    """Used by the uninstaller: delete saved keys, then usage history and sign-in files."""
+    import shutil
+
+    if not args.yes and not yes("Delete all saved keys and usage history?"):
+        print("Nothing deleted.")
+        return 1
+    file = cfg.path(args.config)
+    data = cfg.load(file)
+    count = 0
+    for name, account in data["accounts"].items():
+        for field in ((account or {}).get("secrets") or {}):
+            keys.remove(name, field)
+            count += 1
+    for item in ("usage.jsonl", "github_copilot", "backups"):
+        target = cfg.HOME / item
+        if target.is_dir():
+            shutil.rmtree(target, ignore_errors=True)
+        elif target.exists():
+            target.unlink()
+    print(f"Deleted {count} saved key(s) and the usage history. config.yaml is kept (it holds no secrets).")
+    return 0
+
+
 # --- Entry point -------------------------------------------------------------------------------
 
 
@@ -483,6 +507,10 @@ def parser() -> argparse.ArgumentParser:
     ask.set_defaults(fn=cmd_ask)
 
     sub.add_parser("usage", help="today's tokens and cost").set_defaults(fn=cmd_usage)
+
+    forget = sub.add_parser("forget-all", help="delete all saved keys and usage history (used by the uninstaller)")
+    forget.add_argument("-y", "--yes", action="store_true")
+    forget.set_defaults(fn=cmd_forget)
     return p
 
 

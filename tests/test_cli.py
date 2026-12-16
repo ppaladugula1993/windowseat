@@ -101,3 +101,16 @@ def test_config_comments_survive_a_save(tmp_path):
     config.save(data, file)
     text = file.read_text()
     assert "# keep me" in text and "# and me" in text
+
+
+def test_forget_all_deletes_keys_and_history(cfg_file, monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "HOME", tmp_path / "home")
+    (tmp_path / "home").mkdir()
+    history = tmp_path / "home" / "usage.jsonl"
+    history.write_text("{}\n")
+    feed(monkeypatch, ["", "", "y"], [ANTHROPIC_KEY])
+    run(cfg_file, "ai", "add", "anthropic")
+    assert run(cfg_file, "forget-all", "--yes") == 0
+    assert keys.get("anthropic", "api_key") is None
+    assert not history.exists()
+    assert cfg_file.exists()

@@ -1,0 +1,76 @@
+name: Windows installer
+
+on:
+  push:
+    branches: [main, "claude/**"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # only used to attach Setup.exe to a release on a v* tag
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[all,dev]"
+
+      - name: Tests
+        run: python -m pytest -q
+
+      - name: Build app folder (PyInstaller)
+        run: python installer/build.py
+
+      - name: Check the app runs
+        shell: pwsh
+        run: |
+          $exe = "dist\windowseat\windowseat.exe"
+          & $exe --help
+          if ($LASTEXITCODE) { exit 1 }
+          & $exe --config "$env:RUNNER_TEMP\c.yaml" ai list
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: Build Setup.exe (Inno Setup)
+        shell: pwsh
+        run: |
+          $version = python -c "import windowseat; print(windowseat.__version__)"
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
+          & $iscc "/DAppVersion=$version" installer\windowseat.iss
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: Install, run and uninstall silently
+        shell: pwsh
+        run: |
+          Start-Process dist\Windowseat-Setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
+          $app = "$env:LOCALAPPDATA\Programs\Windowseat"
+          & "$app\windowseat.exe" ai list
+          if ($LASTEXITCODE) { exit 1 }
+          if (-not (Test-Path "$env:USERPROFILE\.windowseat\config.yaml")) { throw "config.yaml not created" }
+          if ((Get-ItemProperty HKCU:\Environment).Path -notlike "*$app*") { throw "PATH not set" }
+          Start-Process "$app\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait
+          Start-Sleep -Seconds 3
+          if (Test-Path "$app\windowseat.exe") { throw "uninstall left the app behind" }
+          if ((Get-ItemProperty HKCU:\Environment).Path -like "*$app*") { throw "uninstall left PATH entry" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Windowseat-Setup
+          path: dist/Windowseat-Setup.exe
+          if-no-files-found: error
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/Windowseat-Setup.exe

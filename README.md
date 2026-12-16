@@ -2,12 +2,32 @@
 
 **Sit back. It flies your PC.** Voice + screen agent for Windows 10/11. Full spec: [WINDOWSEAT.md](WINDOWSEAT.md).
 
+## Install
+
+Download `Windowseat-Setup.exe` (one file) and run it.
+
+- Installs for your user only: no admin rights, no UAC prompt.
+- Puts `windowseat` on your PATH. Open a new terminal and run `windowseat ai add`.
+- Uninstall from Settings > Apps. It asks whether to also delete your saved keys and history.
+- Not code-signed yet, so Windows SmartScreen shows "Windows protected your PC": click More info > Run anyway.
+
+Where to get it: GitHub > Actions > "Windows installer" > latest run > artifact `Windowseat-Setup`.
+Pushing a tag such as `v0.1.0` also attaches it to a GitHub release.
+
+Build it yourself on Windows:
+
+```powershell
+pip install -e ".[all,dev]"
+python installer/build.py                       # dist\windowseat\ (PyInstaller)
+iscc installer\windowseat.iss                   # dist\Windowseat-Setup.exe (Inno Setup 6)
+```
+
 ## Status
 
 Milestone 1: AI accounts + model router.
 
 ```powershell
-pip install -e ".[dev]"           # add ".[azure]" for Entra login, ".[vertex]" for Vertex AI
+pip install -e ".[all,dev]"       # from source; the installer already includes everything
 windowseat ai add                 # pick a platform, enter key (hidden), test, done
 windowseat ai list                # never shows keys
 windowseat ai test --all          # sign-in, tool calling, vision, speed
