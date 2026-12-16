@@ -113,14 +113,14 @@ jobs:
           if (Test-Path "$app\windowseat.exe") { throw "uninstall left the app behind" }
           if ((Get-ItemProperty HKCU:\Environment).Path -like "*$app*") { throw "uninstall left PATH entry" }
 
-      - uses: actions/upload-artifact@v4
+      - if: ${{ !inputs.check_only }}
+        uses: actions/upload-artifact@v4
         with:
           name: Windowseat-Setup
           path: dist/Windowseat-Setup.exe
           if-no-files-found: error
 
-      - if: ${{ !inputs.check_only }}
-        name: Attach to release
+      - name: Attach to release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
