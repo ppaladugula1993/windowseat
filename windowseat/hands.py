@@ -1,0 +1,146 @@
+"""The hands: a Windows-MCP client that stays running between commands.
+
+Windows-MCP reads the Windows UI tree. It runs under uvx with its own Python 3.14,
+separate from this app. Only the tools listed in TOOLS are switched on: PowerShell,
+Registry, FileSystem and Process stay off, since files and scripts go through
+files.py and scripts.py, which have the approval checks.
+"""
+
+import asyncio
+import os
+import re
+import shutil
+import sys
+import threading
+from dataclasses import dataclass, field
+from pathlib import Path
+
+WINDOWS_MCP = "windows-mcp@0.9.1"
+TOOLS = ["App", "Snapshot", "Screenshot", "Click", "Type", "Scroll", "Move", "Shortcut",
+         "Wait", "WaitFor", "Scrape", "Clipboard"]
+
+_ELEMENT = re.compile(r'\[#(\d+)\]\s+\((-?\d+),(-?\d+)\)\s+(\S+)\s+"((?:[^"\\]|\\.)*)"')
+_WINDOW = re.compile(r'window "((?:[^"\\]|\\.)*)"')
+_URL = re.compile(r"https?://[^\s\"'<>)]+")
+
+
+@dataclass
+class Element:
+    label: int
+    x: int
+    y: int
+    kind: str
+    name: str
+
+
+@dataclass
+class Screen:
+    """What the last Snapshot showed: elements by label, windows, the first URL seen."""
+    text: str = ""
+    elements: dict[int, Element] = field(default_factory=dict)
+    windows: list[str] = field(default_factory=list)
+    url: str | None = None
+
+    @classmethod
+    def parse(cls, text: str) -> "Screen":
+        elements = {int(m[1]): Element(int(m[1]), int(m[2]), int(m[3]), m[4].lower(), m[5])
+                    for m in _ELEMENT.finditer(text)}
+        url = _URL.search(text)
+        return cls(text, elements, _WINDOW.findall(text), url.group(0) if url else None)
+
+    def at(self, x: int, y: int, radius: int = 30) -> Element | None:
+        """Element whose centre is nearest a raw click, if any is close enough."""
+        best = min(self.elements.values(), key=lambda e: (e.x - x) ** 2 + (e.y - y) ** 2, default=None)
+        if best and (best.x - x) ** 2 + (best.y - y) ** 2 <= radius ** 2:
+            return best
+        return None
+
+    @property
+    def focused_window(self) -> str:
+        return self.windows[0] if self.windows else ""
+
+
+def uv_command() -> str:
+    """uvx shipped next to the app (installer), else on PATH."""
+    here = Path(sys.executable).parent
+    for candidate in (here / "uv" / "uvx.exe", here / "uvx.exe"):
+        if candidate.exists():
+            return str(candidate)
+    found = shutil.which("uvx")
+    if not found:
+        raise RuntimeError("uvx not found. Reinstall Windowseat, or install uv: https://docs.astral.sh/uv/")
+    return found
+
+
+def server_command() -> tuple[str, list[str]]:
+    return uv_command(), ["--python", "3.14", WINDOWS_MCP, "serve", "--tools", ",".join(TOOLS)]
+
+
+class Hands:
+    """Synchronous wrapper: one MCP session in a background event loop."""
+
+    def __init__(self, timeout: float = 60):
+        self.timeout = timeout
+        self.screen = Screen()
+        self._loop = asyncio.new_event_loop()
+        self._thread = threading.Thread(target=self._loop.run_forever, name="windowseat-hands", daemon=True)
+        self._session = None
+        self._stop = None
+        self.tool_names: list[str] = []
+        self.images: list[tuple[str, str]] = []  # (mime, base64) from the last call that sent any
+
+    def start(self) -> None:
+        if self._session:
+            return
+        if not self._thread.is_alive():
+            self._thread.start()
+        ready = asyncio.run_coroutine_threadsafe(self._open(), self._loop)
+        ready.result(timeout=300)  # first run downloads Windows-MCP and Python 3.14
+
+    async def _open(self):
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+
+        command, args = server_command()
+        env = {**os.environ, "ANONYMIZED_TELEMETRY": "false"}
+        params = StdioServerParameters(command=command, args=args, env=env)
+        started = asyncio.get_running_loop().create_future()
+        self._stop = asyncio.Event()
+
+        async def hold():
+            try:
+                async with stdio_client(params) as (read, write):
+                    async with ClientSession(read, write) as session:
+                        await session.initialize()
+                        tools = await session.list_tools()
+                        self.tool_names = [t.name for t in tools.tools]
+                        self._session = session
+                        started.set_result(True)
+                        await self._stop.wait()
+            except Exception as exc:
+                if not started.done():
+                    started.set_exception(exc)
+
+        asyncio.get_running_loop().create_task(hold())
+        await started
+
+    def call(self, tool: str, args: dict) -> str:
+        if tool not in TOOLS:
+            raise PermissionError(f"{tool} is not switched on")
+        if not self._session:
+            self.start()
+        future = asyncio.run_coroutine_threadsafe(self._session.call_tool(tool, args), self._loop)
+        result = future.result(timeout=self.timeout)
+        text = "\n".join(getattr(c, "text", "") for c in result.content if getattr(c, "type", "") == "text")
+        self.images = [(c.mimeType, c.data) for c in result.content if getattr(c, "type", "") == "image"]
+        if getattr(result, "isError", False):
+            raise RuntimeError(text or f"{tool} failed")
+        if tool == "Snapshot":
+            self.screen = Screen.parse(text)
+        return text
+
+    def close(self) -> None:
+        if self._stop and self._loop.is_running():
+            self._loop.call_soon_threadsafe(self._stop.set)
+            self._loop.call_soon_threadsafe(self._loop.stop)
+        self._session = None

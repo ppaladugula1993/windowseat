@@ -1,12 +1,23 @@
 [project]
 name = "windowseat"
-version = "0.1.0"
+version = "1.0.0"
 description = "Windowseat: sit back, it flies your PC"
 requires-python = ">=3.11"
 dependencies = [
     "litellm==1.113.5",
     "keyring==25.7.0",
     "ruamel.yaml==0.19.1",
+    "httpx==0.29.0",
+    "mcp==2.3.0",
+    "pynput==1.8.2",
+    "send2trash==2.2.0",
+    "python-docx==1.2.0",
+    "openpyxl==3.1.5",
+    "pypdf==6.17.0",
+    "PySide6==6.12.1",
+    "sounddevice==0.5.6",
+    "numpy==2.5.3",
+    "faster-whisper==1.2.1",
 ]
 
 [project.optional-dependencies]
@@ -18,12 +29,15 @@ dev = ["pytest", "pyinstaller"]
 [project.scripts]
 windowseat = "windowseat.cli:main"
 
+[project.gui-scripts]
+windowseat-app = "windowseat.ui.app:gui_entry"
+
 [build-system]
 requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["windowseat"]
+packages = ["windowseat", "windowseat.ui"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

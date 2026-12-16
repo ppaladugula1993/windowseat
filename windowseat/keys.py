@@ -52,3 +52,31 @@ def _read(account: str, field: str) -> str | None:
         return keyring.get_password(SERVICE, f"{account}/{field}")
     except NoKeyringError:
         return None
+
+
+# Sign-in tokens for email and calendar are longer than one Credential Manager entry,
+# so they are split across numbered entries. Still never written to a file.
+CHUNK = 1000
+
+
+def save_large(account: str, field: str, value: str) -> None:
+    remove_large(account, field)
+    parts = [value[i:i + CHUNK] for i in range(0, len(value), CHUNK)] or [""]
+    for i, part in enumerate(parts):
+        keyring.set_password(SERVICE, f"{account}/{field}/{i}", part)
+    keyring.set_password(SERVICE, f"{account}/{field}/n", str(len(parts)))
+
+
+def get_large(account: str, field: str) -> str | None:
+    count = _read(account, f"{field}/n")
+    if not count:
+        return None
+    parts = [_read(account, f"{field}/{i}") for i in range(int(count))]
+    return None if any(p is None for p in parts) else "".join(parts)
+
+
+def remove_large(account: str, field: str) -> None:
+    count = _read(account, f"{field}/n")
+    for i in range(int(count or 0)):
+        remove(account, f"{field}/{i}")
+    remove(account, f"{field}/n")

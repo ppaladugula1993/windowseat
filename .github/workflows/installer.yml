@@ -1,7 +1,7 @@
 name: Windows installer
 
-# Windows runners bill 2x minutes (one build is about 14 billed minutes), so this does not
-# run on every push. It runs on a v* tag (release) or by hand: Actions > Windows installer > Run workflow.
+# Windows runners bill 2x minutes, so this does not run on every push. It runs on a v* tag
+# (release) or by hand: Actions > Windows installer > Run workflow.
 on:
   push:
     tags: ["v*"]
@@ -13,7 +13,7 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     concurrency:
       group: installer-${{ github.ref }}
       cancel-in-progress: true
@@ -32,17 +32,42 @@ jobs:
       - name: Tests
         run: python -m pytest -q
 
-      - name: Build app folder (PyInstaller)
-        run: python installer/build.py
-
-      - name: Check the app runs
+      - name: Get uv (bundled so Windows-MCP can be set up)
         shell: pwsh
         run: |
-          $exe = "dist\windowseat\windowseat.exe"
-          & $exe --help
+          $zip = "$env:RUNNER_TEMP\uv.zip"
+          Invoke-WebRequest "https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-pc-windows-msvc.zip" -OutFile $zip
+          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP\uv" -Force
+          "$env:RUNNER_TEMP\uv" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+
+      - name: Milestone 2 check (Notepad + hello, real desktop)
+        continue-on-error: true
+        env:
+          ANONYMIZED_TELEMETRY: "false"
+          WINDOWS_MCP_CONTROL: "false"
+        run: python installer/ci_hands_check.py
+
+      - name: Build app folder (PyInstaller)
+        shell: pwsh
+        run: |
+          python installer/build.py
+          New-Item -ItemType Directory -Force dist\windowseat\uv | Out-Null
+          Copy-Item "$env:RUNNER_TEMP\uv\uv.exe","$env:RUNNER_TEMP\uv\uvx.exe" dist\windowseat\uv\
+
+      - name: Check both programs run
+        shell: pwsh
+        run: |
+          & dist\windowseat\windowseat.exe --help
           if ($LASTEXITCODE) { exit 1 }
-          & $exe --config "$env:RUNNER_TEMP\c.yaml" ai list
+          & dist\windowseat\windowseat.exe --config "$env:RUNNER_TEMP\c.yaml" ai list
           if ($LASTEXITCODE) { exit 1 }
+          Copy-Item installer\config.default.yaml "$env:RUNNER_TEMP\app.yaml"
+          (Get-Content "$env:RUNNER_TEMP\app.yaml") -replace 'accounts: \{\}', "accounts:`n  x: {platform: anthropic, model: anthropic/claude-haiku-5-5}" | Set-Content "$env:RUNNER_TEMP\app.yaml"
+          $p = Start-Process dist\windowseat\WindowseatApp.exe -ArgumentList "--config","$env:RUNNER_TEMP\app.yaml","--tray" -PassThru
+          Start-Sleep -Seconds 20
+          if ($p.HasExited) { throw "WindowseatApp.exe exited with $($p.ExitCode)" }
+          Stop-Process -Id $p.Id -Force
+          Get-Process python -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "*uv*" } | Stop-Process -Force
 
       - name: Build Setup.exe (Inno Setup)
         shell: pwsh
@@ -60,6 +85,8 @@ jobs:
           $app = "$env:LOCALAPPDATA\Programs\Windowseat"
           & "$app\windowseat.exe" ai list
           if ($LASTEXITCODE) { exit 1 }
+          if (-not (Test-Path "$app\WindowseatApp.exe")) { throw "app missing" }
+          if (-not (Test-Path "$app\uv\uvx.exe")) { throw "uv missing" }
           if (-not (Test-Path "$env:USERPROFILE\.windowseat\config.yaml")) { throw "config.yaml not created" }
           if ((Get-ItemProperty HKCU:\Environment).Path -notlike "*$app*") { throw "PATH not set" }
           Start-Process "$app\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait

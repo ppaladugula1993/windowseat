@@ -3,7 +3,7 @@
 ; Installs for the current user only. No admin rights, no UAC prompt.
 
 #ifndef AppVersion
-  #define AppVersion "0.1.0"
+  #define AppVersion "1.0.0"
 #endif
 
 [Setup]
@@ -26,23 +26,31 @@ ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 WizardStyle=modern
 UninstallDisplayName=Windowseat
-UninstallDisplayIcon={app}\windowseat.exe
+UninstallDisplayIcon={app}\WindowseatApp.exe
+CloseApplications=yes
 
 [Files]
 Source: "..\dist\windowseat\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Starter config. Never overwrites the user's own, and is left in place on uninstall.
 Source: "config.default.yaml"; DestDir: "{%USERPROFILE}\.windowseat"; DestName: "config.yaml"; Flags: onlyifdoesntexist uninsneveruninstall
 
+[Tasks]
+Name: "desktopicon"; Description: "Desktop shortcut"; Flags: unchecked
+Name: "startup"; Description: "Start Windowseat when Windows starts"; Flags: unchecked
+
 [Registry]
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Windowseat"; ValueData: """{app}\WindowseatApp.exe"" --tray"; Tasks: startup; Flags: uninsdeletevalue
 ; Add the app folder to this user's PATH so `windowseat` works in any new terminal.
 Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Check: NeedsAddPath(ExpandConstant('{app}'))
 
 [Icons]
+Name: "{userprograms}\Windowseat\Windowseat"; Filename: "{app}\WindowseatApp.exe"
 Name: "{userprograms}\Windowseat\Windowseat command prompt"; Filename: "{cmd}"; Parameters: "/k windowseat --help"; WorkingDir: "{%USERPROFILE}"
 Name: "{userprograms}\Windowseat\Uninstall Windowseat"; Filename: "{uninstallexe}"
+Name: "{userdesktop}\Windowseat"; Filename: "{app}\WindowseatApp.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{cmd}"; Parameters: "/k ""{app}\windowseat.exe"" ai add"; Description: "Add your first AI account now"; Flags: postinstall nowait skipifsilent unchecked
+Filename: "{app}\WindowseatApp.exe"; Description: "Start Windowseat now"; Flags: postinstall nowait skipifsilent
 
 [Code]
 function NeedsAddPath(Dir: string): Boolean;
@@ -80,6 +88,9 @@ var
 begin
   if CurUninstallStep = usUninstall then
   begin
+    { Stop the app and the Windows-MCP helper it started. }
+    Exec(ExpandConstant('{sys}\taskkill.exe'), '/f /t /im WindowseatApp.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Windowseat');
     { Files are still in place here, so the app can delete its own saved keys. }
     if (not UninstallSilent) and
        (MsgBox('Also delete your saved AI keys and usage history?' + #13#10 +

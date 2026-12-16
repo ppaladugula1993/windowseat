@@ -441,6 +441,158 @@ def cmd_usage(args) -> int:
     return 0
 
 
+# --- run / app / undo / routines / speed / connect / admin --------------------------------------
+
+
+def _mail(data):
+    from .connect import Mail
+    cfg = data.get("connections") or {}
+    if cfg.get("email", "none") == "none" and cfg.get("calendar", "none") == "none":
+        return None
+    return Mail(cfg)
+
+
+def run_job(data, text: str, ui, routine: dict | None = None, hands=None, kill=None, activity=None):
+    from .agent import Agent
+    agent = Agent(data, ui, hands=hands, kill=kill, activity=activity, mail=_mail(data))
+    return agent.run(text, routine)
+
+
+def _print_report(report) -> None:
+    print("\n" + ("Done: " if report.done else "Not finished: ") + report.summary)
+    if report.not_done:
+        print("Not done: " + report.not_done)
+    if report.reported:
+        print("Reported (ignored): " + report.reported)
+    if report.stopped:
+        print("Stopped: " + report.stopped)
+    print(f"Tokens: {report.usage}")
+
+
+def cmd_run(args) -> int:
+    from . import routines
+    from .agent import ConsoleUI
+    from .safety import Activity, KillSwitch
+    _, data = _load(args)
+    text = " ".join(args.text)
+    kill = KillSwitch()
+    activity = Activity(kill)
+    if activity.start():
+        print("Esc twice stops everything. Moving the mouse or typing pauses.")
+    routine = None
+    found = routines.match(text)
+    if found and found[0] == "run":
+        routine = found[1]
+        text = routine["goal"]
+    report = run_job(data, text, ConsoleUI(activity), routine, kill=kill, activity=activity)
+    activity.stop()
+    _print_report(report)
+    if args.save_as and report.done:
+        print(f"Saved routine: {routines.save(args.save_as, text, report.steps)}")
+    return 0 if report.done else 1
+
+
+def cmd_app(args) -> int:
+    from .ui.app import main as app_main
+    return app_main(args.config)
+
+
+def cmd_undo(args) -> int:
+    from . import files
+    last = files.last_job()
+    if not last:
+        print("No file changes to undo.")
+        return 0
+    if not args.yes and not yes(f"Undo the file changes from job {last.stem}?"):
+        return 1
+    restored = files.undo(last)
+    print(f"Restored {len(restored)} item(s).")
+    return 0
+
+
+def cmd_routine(args) -> int:
+    from . import routines
+    if args.action == "list":
+        items = routines.names()
+        for r in items:
+            print(f"{r['name']}: {r['goal']}  ({len(r['steps'])} steps, saved {r['saved']})")
+        if not items:
+            print('No routines yet. After a job works: windowseat run "..." --save-as NAME')
+        return 0
+    if args.action == "remove":
+        routines.remove(args.name)
+        print(f"Removed {args.name}.")
+        return 0
+    from .agent import ConsoleUI
+    _, data = _load(args)
+    routine = routines.load(args.name)
+    report = run_job(data, routine["goal"], ConsoleUI(), routine)
+    _print_report(report)
+    return 0 if report.done else 1
+
+
+def cmd_speed(args) -> int:
+    rows = usage.speed()
+    if not rows:
+        print("No steps logged yet. Run a few jobs first.")
+        return 0
+    print(f"{'account:model':<60} {'calls':>5} {'median s':>9} {'success':>8}")
+    for r in rows:
+        median = f"{r['median']:.2f}" if r["median"] is not None else "-"
+        print(f"{r['entry']:<60} {r['calls']:>5} {median:>9} {r['success']:>7.0%}")
+    if args.set_fast:
+        best = usage.best(rows)
+        if not best:
+            print("Not enough data: each model needs 10+ steps with 90% success.")
+            return 1
+        file, data = _load(args)
+        _account(data, best.partition(":")[0])
+        data["roles"]["fast"] = [best] + [e for e in (data["roles"].get("fast") or []) if e != best]
+        cfg.save(data, file)
+        print(f"fast: {best}")
+    return 0
+
+
+def cmd_connect(args) -> int:
+    from . import connect
+    file, data = _load(args)
+    conns = data.get("connections")
+    if conns is None:
+        data["connections"] = conns = CommentedMap(email="none", calendar="none")
+    if args.provider == "off":
+        for p in ("microsoft", "google"):
+            connect.sign_out(p)
+        conns["email"] = conns["calendar"] = "none"
+        cfg.save(data, file)
+        print("Signed out. Email and calendar go back to the screen.")
+        return 0
+    if args.provider == "microsoft" and not conns.get("microsoft_client_id"):
+        conns["microsoft_client_id"] = prompt("Application (client) ID from your Entra app registration")
+    if args.provider == "google":
+        if not conns.get("google_client_id"):
+            conns["google_client_id"] = prompt("OAuth client ID (Desktop app) from Google Cloud")
+        if not keys.get(connect.ACCOUNT, "google_client_secret"):
+            keys.save(connect.ACCOUNT, "google_client_secret", secret("OAuth client secret"))
+    cfg.save(data, file)
+    print("Opening the sign-in page in your browser...")
+    try:
+        connect.sign_in(args.provider, conns)
+    except connect.NotConnected as exc:
+        print(exc)
+        return 1
+    name = "outlook" if args.provider == "microsoft" else "gmail"
+    conns["email"] = conns["calendar"] = name
+    cfg.save(data, file)
+    print(f"Connected {name}. Read and draft access" + (" plus send." if conns.get("allow_send") else
+          ". To let it send after your yes, set connections.allow_send: true and connect again."))
+    return 0
+
+
+def cmd_admin_run(args) -> int:
+    from . import admin
+    return admin.helper(args.file, args.sha)
+
+
 def cmd_forget(args) -> int:
     """Used by the uninstaller: delete saved keys, then usage history and sign-in files."""
     import shutil
@@ -455,7 +607,11 @@ def cmd_forget(args) -> int:
         for field in ((account or {}).get("secrets") or {}):
             keys.remove(name, field)
             count += 1
-    for item in ("usage.jsonl", "github_copilot", "backups"):
+    from . import connect
+    for provider in ("microsoft", "google"):
+        connect.sign_out(provider)
+    keys.remove(connect.ACCOUNT, "google_client_secret")
+    for item in ("usage.jsonl", "steps.jsonl", "github_copilot", "backups", "admin", "admin.log"):
         target = cfg.HOME / item
         if target.is_dir():
             shutil.rmtree(target, ignore_errors=True)
@@ -507,6 +663,35 @@ def parser() -> argparse.ArgumentParser:
     ask.set_defaults(fn=cmd_ask)
 
     sub.add_parser("usage", help="today's tokens and cost").set_defaults(fn=cmd_usage)
+
+    run = sub.add_parser("run", help='do a job from a typed request, e.g. run "open Notepad and type hello"')
+    run.add_argument("text", nargs="+")
+    run.add_argument("--save-as", help="save as a routine if it works")
+    run.set_defaults(fn=cmd_run)
+
+    sub.add_parser("app", help="start the app (tray, hotkey, floating bar)").set_defaults(fn=cmd_app)
+
+    undo = sub.add_parser("undo", help="put back the last job's file changes")
+    undo.add_argument("-y", "--yes", action="store_true")
+    undo.set_defaults(fn=cmd_undo)
+
+    routine = sub.add_parser("routine", help="saved routines")
+    routine.add_argument("action", choices=["list", "run", "remove"])
+    routine.add_argument("name", nargs="?")
+    routine.set_defaults(fn=cmd_routine)
+
+    speed = sub.add_parser("speed", help="time per step for each model")
+    speed.add_argument("--set-fast", action="store_true", help="make the fastest reliable model the fast role")
+    speed.set_defaults(fn=cmd_speed)
+
+    con = sub.add_parser("connect", help="connect email and calendar (optional)")
+    con.add_argument("provider", choices=["microsoft", "google", "off"])
+    con.set_defaults(fn=cmd_connect)
+
+    helper = sub.add_parser("admin-run")  # internal: the elevated helper
+    helper.add_argument("file")
+    helper.add_argument("sha")
+    helper.set_defaults(fn=cmd_admin_run)
 
     forget = sub.add_parser("forget-all", help="delete all saved keys and usage history (used by the uninstaller)")
     forget.add_argument("-y", "--yes", action="store_true")

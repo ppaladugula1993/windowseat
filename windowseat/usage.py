@@ -165,3 +165,31 @@ class Throttle:
         if now - self.last >= self.gap:
             self.last = now
             self.fn(meter)
+
+
+STEPS = Path.home() / ".windowseat" / "steps.jsonl"
+
+
+def speed(file: Path = STEPS) -> list[dict]:
+    """Time per model call, per account:model: median seconds, calls, success rate."""
+    import statistics
+    rows: dict[str, list[dict]] = {}
+    if not file.exists():
+        return []
+    for raw in file.read_text(encoding="utf-8").splitlines():
+        try:
+            row = json.loads(raw)
+        except ValueError:
+            continue
+        rows.setdefault(f"{row.get('account')}:{row.get('model')}", []).append(row)
+    out = []
+    for key, items in rows.items():
+        seconds = [r["seconds"] for r in items if r.get("ok")]
+        out.append({"entry": key, "calls": len(items), "median": statistics.median(seconds) if seconds else None,
+                    "success": sum(1 for r in items if r.get("ok")) / len(items)})
+    return sorted(out, key=lambda r: (r["median"] is None, r["median"] or 0))
+
+
+def best(rows: list[dict], min_calls: int = 10, min_success: float = 0.9) -> str | None:
+    good = [r for r in rows if r["median"] is not None and r["calls"] >= min_calls and r["success"] >= min_success]
+    return good[0]["entry"] if good else None
