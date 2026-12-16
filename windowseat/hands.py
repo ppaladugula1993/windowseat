@@ -7,6 +7,7 @@ files.py and scripts.py, which have the approval checks.
 """
 
 import asyncio
+import json
 import os
 import re
 import shutil
@@ -21,9 +22,21 @@ TOOLS = ["App", "Snapshot", "Screenshot", "Click", "Type", "Scroll", "Move", "Sh
 
 # Windows-MCP 0.9 tree lines: `├── [#12] (640,380) button "Save"  [action: click]`. The label
 # is missing on some elements; those are kept under negative keys (usable by coordinates only).
-_ELEMENT = re.compile(r'(?:\[#(\d+)\]\s+)?\((-?\d+),(-?\d+)\)\s+(\S+)\s+"((?:[^"\\]|\\.)*)"\s+\[action:')
+_ELEMENT = re.compile(r'(?:\[#(\d+)\]\s+)?\((-?\d+),(-?\d+)\)\s+([a-z][a-z ]*?)\s+"((?:[^"\\]|\\.)*)"\s+\[action:')
 _WINDOW = re.compile(r'window "((?:[^"\\]|\\.)*)"')
 _URL = re.compile(r"https?://[^\s\"'<>)]+")
+
+
+def _unwrap(text: str) -> str:
+    """Windows-MCP 0.9 sends some results as a JSON list of strings; join them back into text."""
+    if text.startswith("[") and text.endswith("]"):
+        try:
+            parts = json.loads(text)
+        except ValueError:
+            return text
+        if isinstance(parts, list) and all(isinstance(p, str) for p in parts):
+            return "\n".join(parts)
+    return text
 
 
 def _table_names(text: str, heading: str) -> list[str]:
@@ -164,7 +177,8 @@ class Hands:
             self.start()
         future = asyncio.run_coroutine_threadsafe(self._session.call_tool(tool, args), self._loop)
         result = future.result(timeout=self.timeout)
-        text = "\n".join(getattr(c, "text", "") for c in result.content if getattr(c, "type", "") == "text")
+        text = "\n".join(_unwrap(getattr(c, "text", "")) for c in result.content
+                         if getattr(c, "type", "") == "text")
         self.images = [(c.mimeType, c.data) for c in result.content if getattr(c, "type", "") == "image"]
         if getattr(result, "isError", False):
             raise RuntimeError(text or f"{tool} failed")

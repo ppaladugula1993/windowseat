@@ -35,3 +35,16 @@ def test_parse_real_layout():
 
 def test_no_windows():
     assert Screen.parse("Focused Window:\nNo active window found\n").windows == []
+
+
+def test_real_windows_mcp_snapshot():
+    """Captured from Windows-MCP 0.9.1 on a GitHub Windows runner, Notepad open (JSON-wrapped)."""
+    from pathlib import Path
+    from windowseat.hands import _unwrap
+    raw = (Path(__file__).parent / "snapshot_notepad.json").read_text(encoding="utf-8").strip()
+    screen = Screen.parse(_unwrap(raw))
+    assert screen.focused_window == "Untitled - Notepad"
+    assert screen.elements[9].kind == "document" and screen.elements[9].name == "Text Editor"
+    assert screen.elements[4].kind == "menu item" and screen.elements[4].name == "File"
+    assert screen.elements[23].name == "Start"
+    assert screen.at(815, 94).name == "Close"
