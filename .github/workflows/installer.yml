@@ -1,8 +1,9 @@
 name: Windows installer
 
+# Windows runners bill 2x minutes (one build is about 14 billed minutes), so this does not
+# run on every push. It runs on a v* tag (release) or by hand: Actions > Windows installer > Run workflow.
 on:
   push:
-    branches: [main, "claude/**"]
     tags: ["v*"]
   workflow_dispatch:
 
@@ -12,7 +13,8 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 25
+    concurrency: { group: installer-${{ github.ref }}, cancel-in-progress: true }
     steps:
       - uses: actions/checkout@v4
 

@@ -12,7 +12,8 @@ Download `Windowseat-Setup.exe` (one file) and run it.
 - Not code-signed yet, so Windows SmartScreen shows "Windows protected your PC": click More info > Run anyway.
 
 Where to get it: GitHub > Actions > "Windows installer" > latest run > artifact `Windowseat-Setup`.
-Pushing a tag such as `v0.1.0` also attaches it to a GitHub release.
+The build runs only by hand (Actions > Windows installer > Run workflow) or on a tag such as `v0.1.0`,
+which also attaches it to a GitHub release. It does not run on every push, to save Actions minutes.
 
 Build it yourself on Windows:
 
