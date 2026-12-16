@@ -76,6 +76,19 @@ Agent reads Outlook or webmail on screen with no setup. For speed, connect direc
 - **Gmail:** Desktop OAuth client in Google Cloud, enable Gmail + Calendar APIs, then `windowseat connect google`.
 - Sending stays off until `connections.allow_send: true` + reconnect. Each send still asks.
 
+## Build on your own PC
+
+```powershell
+git clone https://github.com/ppaladugula1993/windowseat.git
+cd windowseat
+.\build.ps1 -InstallTools   # first time only, then open a new PowerShell
+.\build.ps1                 # -> dist\Windowseat-Setup.exe
+.\build.ps1 -Try            # run from source without building
+.\build.ps1 -SkipTests      # faster rebuild after git pull
+```
+
+If scripts are blocked: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+
 ## Development
 
 ```powershell
