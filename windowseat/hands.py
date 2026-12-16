@@ -13,6 +13,7 @@ import re
 import shutil
 import sys
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -106,6 +107,33 @@ class Screen:
         return self.windows[0] if self.windows else ""
 
 
+LOG = Path.home() / ".windowseat" / "hands.log"
+
+
+class StartFailed(RuntimeError):
+    pass
+
+
+def _leaves(exc: BaseException) -> list[BaseException]:
+    if isinstance(exc, BaseExceptionGroup):
+        return [leaf for inner in exc.exceptions for leaf in _leaves(inner)]
+    return [exc]
+
+
+def explain(exc: BaseException) -> str:
+    """The real errors inside anyio's TaskGroup wrapper, plus the end of Windows-MCP's log."""
+    causes = "; ".join(f"{type(e).__name__}: {e}" for e in _leaves(exc))
+    try:
+        tail = [line for line in LOG.read_text(encoding="utf-8", errors="replace").splitlines()
+                if line.strip()][-6:]
+    except OSError:
+        tail = []
+    text = causes
+    if tail:
+        text += "\nWindows-MCP said:\n  " + "\n  ".join(tail)
+    return text + f"\nFull log: {LOG}"
+
+
 def uv_command() -> str:
     """uvx shipped next to the app (installer), else on PATH."""
     here = Path(sys.executable).parent
@@ -150,12 +178,18 @@ class Hands:
         command, args = server_command()
         env = {**os.environ, "ANONYMIZED_TELEMETRY": "false"}
         params = StdioServerParameters(command=command, args=args, env=env)
+        # WindowseatApp.exe has no console (sys.stderr is None): send Windows-MCP's own
+        # messages to a log file so start-up errors can be shown.
+        LOG.parent.mkdir(parents=True, exist_ok=True)
+        errlog = open(LOG, "a", encoding="utf-8", errors="replace")
+        errlog.write(f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')} starting {command} {' '.join(args)}\n")
+        errlog.flush()
         started = asyncio.get_running_loop().create_future()
         self._stop = asyncio.Event()
 
         async def hold():
             try:
-                async with stdio_client(params) as (read, write):
+                async with stdio_client(params, errlog=errlog) as (read, write):
                     async with ClientSession(read, write) as session:
                         await session.initialize()
                         tools = await session.list_tools()
@@ -163,9 +197,11 @@ class Hands:
                         self._session = session
                         started.set_result(True)
                         await self._stop.wait()
-            except Exception as exc:
+            except BaseException as exc:  # noqa: BLE001 - reported to the caller below
                 if not started.done():
-                    started.set_exception(exc)
+                    started.set_exception(StartFailed(explain(exc)))
+            finally:
+                errlog.close()
 
         asyncio.get_running_loop().create_task(hold())
         await started

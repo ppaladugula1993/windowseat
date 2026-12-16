@@ -1,6 +1,7 @@
 """The Windows app: tray icon, hotkey, floating bar, action marker, approval cards, main window."""
 
 import sys
+from pathlib import Path
 import threading
 import traceback
 
@@ -323,8 +324,25 @@ def main(config_path: str | None = None, tray_only: bool = False) -> int:
     return qt.exec()
 
 
+def hands_check(out: str) -> int:
+    """CI: start Windows-MCP from the windowed exe (no console) and take one snapshot."""
+    from ..hands import Hands
+    try:
+        hands = Hands(timeout=120)
+        hands.start()
+        hands.call("Snapshot", {"use_vision": False})
+        result = f"PASS windows={hands.screen.windows[:3]} elements={len(hands.screen.elements)}"
+        hands.close()
+    except Exception as exc:  # noqa: BLE001 - written for CI to show
+        result = f"FAIL {exc}"
+    Path(out).write_text(result, encoding="utf-8")
+    return 0 if result.startswith("PASS") else 1
+
+
 def gui_entry() -> int:
     """WindowseatApp.exe: no console window."""
     args = sys.argv[1:]
+    if "--hands-check" in args:
+        return hands_check(args[args.index("--hands-check") + 1])
     config_path = args[args.index("--config") + 1] if "--config" in args else None
     return main(config_path, tray_only="--tray" in args)

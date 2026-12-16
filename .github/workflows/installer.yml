@@ -85,6 +85,11 @@ jobs:
           if ($p.HasExited) { throw "WindowseatApp.exe exited with $($p.ExitCode)" }
           Stop-Process -Id $p.Id -Force
           Get-Process python -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "*uv*" } | Stop-Process -Force
+          # Hands from the windowed exe (no console): the path real users take.
+          $out = "$env:RUNNER_TEMP\hands.txt"
+          $h = Start-Process dist\windowseat\WindowseatApp.exe -ArgumentList "--hands-check",$out -PassThru -Wait
+          Get-Content $out
+          if ($h.ExitCode) { Get-Content "$env:USERPROFILE\.windowseat\hands.log" -Tail 40; throw "Hands failed in WindowseatApp.exe" }
 
       - if: ${{ !inputs.check_only }}
         name: Build Setup.exe (Inno Setup)
