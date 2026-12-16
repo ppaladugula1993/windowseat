@@ -6,6 +6,11 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      check_only:
+        description: "Only run tests + the Notepad check (no build; about 5 minutes)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write   # only used to attach Setup.exe to a release on a v* tag
@@ -45,16 +50,28 @@ jobs:
         env:
           ANONYMIZED_TELEMETRY: "false"
           WINDOWS_MCP_CONTROL: "false"
+          SNAPSHOT_OUT: ${{ runner.temp }}\snapshot.txt
         run: python installer/ci_hands_check.py
 
-      - name: Build app folder (PyInstaller)
+      - name: Keep the snapshot text
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: snapshot
+          path: ${{ runner.temp }}\snapshot.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - if: ${{ !inputs.check_only }}
+        name: Build app folder (PyInstaller)
         shell: pwsh
         run: |
           python installer/build.py
           New-Item -ItemType Directory -Force dist\windowseat\uv | Out-Null
           Copy-Item "$env:RUNNER_TEMP\uv\uv.exe","$env:RUNNER_TEMP\uv\uvx.exe" dist\windowseat\uv\
 
-      - name: Check both programs run
+      - if: ${{ !inputs.check_only }}
+        name: Check both programs run
         shell: pwsh
         run: |
           & dist\windowseat\windowseat.exe --help
@@ -69,7 +86,8 @@ jobs:
           Stop-Process -Id $p.Id -Force
           Get-Process python -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "*uv*" } | Stop-Process -Force
 
-      - name: Build Setup.exe (Inno Setup)
+      - if: ${{ !inputs.check_only }}
+        name: Build Setup.exe (Inno Setup)
         shell: pwsh
         run: |
           $version = python -c "import windowseat; print(windowseat.__version__)"
@@ -78,7 +96,8 @@ jobs:
           & $iscc "/DAppVersion=$version" installer\windowseat.iss
           if ($LASTEXITCODE) { exit 1 }
 
-      - name: Install, run and uninstall silently
+      - if: ${{ !inputs.check_only }}
+        name: Install, run and uninstall silently
         shell: pwsh
         run: |
           Start-Process dist\Windowseat-Setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
@@ -100,7 +119,8 @@ jobs:
           path: dist/Windowseat-Setup.exe
           if-no-files-found: error
 
-      - name: Attach to release
+      - if: ${{ !inputs.check_only }}
+        name: Attach to release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:

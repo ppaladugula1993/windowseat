@@ -19,9 +19,35 @@ WINDOWS_MCP = "windows-mcp@0.9.1"
 TOOLS = ["App", "Snapshot", "Screenshot", "Click", "Type", "Scroll", "Move", "Shortcut",
          "Wait", "WaitFor", "Scrape", "Clipboard"]
 
-_ELEMENT = re.compile(r'\[#(\d+)\]\s+\((-?\d+),(-?\d+)\)\s+(\S+)\s+"((?:[^"\\]|\\.)*)"')
+# Windows-MCP 0.9 tree lines: `├── [#12] (640,380) button "Save"  [action: click]`. The label
+# is missing on some elements; those are kept under negative keys (usable by coordinates only).
+_ELEMENT = re.compile(r'(?:\[#(\d+)\]\s+)?\((-?\d+),(-?\d+)\)\s+(\S+)\s+"((?:[^"\\]|\\.)*)"\s+\[action:')
 _WINDOW = re.compile(r'window "((?:[^"\\]|\\.)*)"')
 _URL = re.compile(r"https?://[^\s\"'<>)]+")
+
+
+def _table_names(text: str, heading: str) -> list[str]:
+    """First column of a tabulate "simple" table under a heading (Windows-MCP's window lists)."""
+    lines = text.splitlines()
+    try:
+        start = next(i for i, line in enumerate(lines) if line.strip() == heading)
+    except StopIteration:
+        return []
+    names, rule = [], None
+    for line in lines[start + 1:]:
+        if rule is None:
+            if re.match(r"^\s*-{2,}(\s+-{2,})*\s*$", line):
+                rule = len(line) - len(line.lstrip()), line.strip().split(" ")[0]
+            elif line.strip() and not line.lstrip().startswith("Name"):
+                return []  # "No windows found" and the like
+            continue
+        if not line.strip():
+            break
+        indent, dashes = rule
+        name = line[indent:indent + len(dashes)].strip()
+        if name:
+            names.append(name)
+    return names
 
 
 @dataclass
@@ -43,10 +69,17 @@ class Screen:
 
     @classmethod
     def parse(cls, text: str) -> "Screen":
-        elements = {int(m[1]): Element(int(m[1]), int(m[2]), int(m[3]), m[4].lower(), m[5])
-                    for m in _ELEMENT.finditer(text)}
+        elements: dict[int, Element] = {}
+        for i, m in enumerate(_ELEMENT.finditer(text)):
+            key = int(m[1]) if m[1] else -(i + 1)
+            elements[key] = Element(key, int(m[2]), int(m[3]), m[4].lower(), m[5])
+        windows: list[str] = []  # focused one first
+        for name in (_table_names(text, "Focused Window:") + _table_names(text, "Opened Windows:")
+                     + _WINDOW.findall(text)):
+            if name not in windows:
+                windows.append(name)
         url = _URL.search(text)
-        return cls(text, elements, _WINDOW.findall(text), url.group(0) if url else None)
+        return cls(text, elements, windows, url.group(0) if url else None)
 
     def at(self, x: int, y: int, radius: int = 30) -> Element | None:
         """Element whose centre is nearest a raw click, if any is close enough."""

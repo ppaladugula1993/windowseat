@@ -700,6 +700,9 @@ def parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):  # Windows consoles default to cp1252; screen text is not
+            stream.reconfigure(errors="replace")
     args = parser().parse_args(argv)
     try:
         return args.fn(args) or 0
