@@ -6,48 +6,78 @@
 
 Download `Windowseat-Setup.exe` (one file) and run it.
 
-- Installs for your user only: no admin rights, no UAC prompt.
-- Puts `windowseat` on your PATH. Open a new terminal and run `windowseat ai add`.
-- Uninstall from Settings > Apps. It asks whether to also delete your saved keys and history.
-- Not code-signed yet, so Windows SmartScreen shows "Windows protected your PC": click More info > Run anyway.
+- Installs for your user only: no admin rights needed.
+- Start menu: **Windowseat** (the app). `windowseat` also works in any new terminal.
+- First start: add one AI account, test it, pick folders, try "open Notepad and type hello".
+- Uninstall from Settings > Apps. It asks whether to also delete saved keys and history.
+- Not code-signed yet: SmartScreen shows "Windows protected your PC" → More info → Run anyway.
+- First job downloads Windows-MCP and its Python (about a minute, once).
 
-Where to get it: GitHub > Actions > "Windows installer" > latest run > artifact `Windowseat-Setup`.
-The build runs only by hand (Actions > Windows installer > Run workflow) or on a tag such as `v0.1.0`,
-which also attaches it to a GitHub release. It does not run on every push, to save Actions minutes.
+Get it: GitHub > Actions > "Windows installer" > latest run > artifact `Windowseat-Setup`.
+Build runs only by hand (Run workflow) or on a `v*` tag (also makes a release), to save Actions minutes.
 
-Build it yourself on Windows:
+## Use
+
+- **Hold `ctrl+alt+space`**, speak, let go. Or click the tray icon and type.
+- **Esc twice** stops everything, even mid-action. Moving the mouse or typing pauses it.
+- Cards ask before anything is sent, submitted, deleted, bought, installed or run. Only your real
+  mouse/keyboard can answer them. Admin tasks also show Windows' own UAC prompt.
+- "Undo that" restores the last job's file changes. "Save this as morning check" saves a routine;
+  "run morning check" runs it.
+
+## Commands
+
+```powershell
+windowseat ai add | list | test --all | models NAME | update NAME | remove NAME
+windowseat use fast NAME:provider/model [--fallback]
+windowseat run "open Notepad and type hello" [--save-as NAME]
+windowseat ask "say hi"            # one model call, prints tokens and cost
+windowseat app                     # the app (same as Start menu shortcut)
+windowseat undo                    # last job's file changes
+windowseat routine list | run NAME | remove NAME
+windowseat connect microsoft | google | off   # optional email + calendar
+windowseat usage                   # today's tokens and cost
+windowseat speed [--set-fast]      # time per step per model
+windowseat forget-all              # delete keys, connections, history
+```
+
+## Modules
+
+| Module | Does |
+|---|---|
+| `keys.py` | Windows Credential Manager. Never a plain file. |
+| `platforms.py`, `llm.py`, `usage.py` | AI accounts, router + fallbacks, token meter, cost, speed |
+| `hands.py` | Windows-MCP client, kept warm. Screen tools only: no PowerShell/Registry/FileSystem/Process. |
+| `safety.py` | Allow/ask/block per action, kill switch, user-input-wins, real-input check on cards |
+| `files.py` | Chosen folders only, backup first, Recycle Bin, per-job undo, Word/Excel/PDF reading |
+| `scripts.py` | Runs exactly the approved code, secrets stripped, time limit, Job Object |
+| `admin.py` | Fixed admin task types from checked inputs, 60 s card, UAC helper re-checks fingerprint |
+| `connect.py` | Optional Outlook (Graph) or Gmail + Calendar. Read/draft; send only with `allow_send`. |
+| `agent.py` | Plan, route, act through gate, check, switch to `smart` after two failures |
+| `voice.py` | Hold-to-talk, local faster-whisper, partial text every 0.5 s |
+| `routines.py` | Saved goals + steps in words, never recorded clicks |
+| `ui/` | Tray, floating bar + live meter, action marker, cards, main window, settings, first-run |
+| `installer/` | PyInstaller (two programs) + Inno Setup + bundled uv |
+
+Config: `--config` > `WINDOWSEAT_CONFIG` > `./config.yaml` > `~/.windowseat/config.yaml`.
+
+## Email and calendar (optional)
+
+Agent reads Outlook or webmail on screen with no setup. For speed, connect directly:
+
+- **Outlook / Microsoft 365:** register app in Entra admin center (Mobile and desktop, redirect
+  `http://localhost`), then `windowseat connect microsoft`, paste client ID. Work mailboxes often need IT approval.
+- **Gmail:** Desktop OAuth client in Google Cloud, enable Gmail + Calendar APIs, then `windowseat connect google`.
+- Sending stays off until `connections.allow_send: true` + reconnect. Each send still asks.
+
+## Development
 
 ```powershell
 pip install -e ".[all,dev]"
-python installer/build.py                       # dist\windowseat\ (PyInstaller)
-iscc installer\windowseat.iss                   # dist\Windowseat-Setup.exe (Inno Setup 6)
-```
-
-## Status
-
-Milestone 1: AI accounts + model router.
-
-```powershell
-pip install -e ".[all,dev]"       # from source; the installer already includes everything
-windowseat ai add                 # pick a platform, enter key (hidden), test, done
-windowseat ai list                # never shows keys
-windowseat ai test --all          # sign-in, tool calling, vision, speed
-windowseat ai models NAME
-windowseat ai update NAME
-windowseat ai remove NAME         # also deletes its saved keys
-windowseat use fast NAME:provider/model [--fallback]
-windowseat ask "say hi"           # prints the reply, then tokens and cost
-windowseat usage                  # today's totals
-```
-
-- Keys go to Windows Credential Manager (`keyring`). Never to `config.yaml` or any plain file.
-- Config: `--config`, else `WINDOWSEAT_CONFIG`, else `./config.yaml`, else `~/.windowseat/config.yaml`.
-- Usage history (`~/.windowseat/usage.jsonl`) keeps totals only: time, account, model, tokens, cost.
-
-## Tests
-
-```powershell
 python -m pytest
+python installer/build.py          # dist\windowseat\
+iscc installer\windowseat.iss      # dist\Windowseat-Setup.exe
 ```
 
-Tests use an in-memory key store and fake replies: no real platform is called.
+Tests use in-memory key store, scripted model, fake hands. `installer/ci_hands_check.py`
+drives real Notepad through Windows-MCP on CI's Windows runner.
