@@ -18,7 +18,13 @@ Build runs only by hand (Run workflow) or on a `v*` tag (also makes a release), 
 
 ## Use
 
-- **Hold `ctrl+alt+space`**, speak, let go. Or click the tray icon and type.
+- A small **pill** floats on the edge of your screen, over every app. Drag it where you like.
+- **Click it** to open the panel. It already knows which window you were looking at, so
+  "summarize this" or "draft a reply to this" just works. Quick buttons do the common ones.
+- **Hold `ctrl+alt+space`**, speak, let go. No need to open anything.
+- While it works, the panel folds back into the pill (so it never covers what it clicks).
+  The pill shows each step live; ■ stops. The panel opens again with the result.
+- ⚙ in the panel (or the tray menu) opens settings, history, usage and routines.
 - **Esc twice** stops everything, even mid-action. Moving the mouse or typing pauses it.
 - Cards ask before anything is sent, submitted, deleted, bought, installed or run. Only your real
   mouse/keyboard can answer them. Admin tasks also show Windows' own UAC prompt.
@@ -56,7 +62,7 @@ windowseat forget-all              # delete keys, connections, history
 | `agent.py` | Plan, route, act through gate, check, switch to `smart` after two failures |
 | `voice.py` | Hold-to-talk, local faster-whisper, partial text every 0.5 s |
 | `routines.py` | Saved goals + steps in words, never recorded clicks |
-| `ui/` | Tray, floating bar + live meter, action marker, cards, main window, settings, first-run |
+| `ui/` | Floating pill + panel (`overlay.py`), tray, action marker, cards, settings window, first-run |
 | `installer/` | PyInstaller (two programs) + Inno Setup + bundled uv |
 
 Config: `--config` > `WINDOWSEAT_CONFIG` > `./config.yaml` > `~/.windowseat/config.yaml`.

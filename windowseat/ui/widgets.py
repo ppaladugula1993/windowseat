@@ -1,8 +1,8 @@
-"""Small windows: floating bar, action marker, approval cards, tray icons."""
+"""Small windows: action marker, approval cards, tray icons."""
 
 import time
 
-from PySide6.QtCore import QPoint, QPointF, QRect, Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, QPointF, QRect, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QVBoxLayout,
                                QWidget)
@@ -34,63 +34,6 @@ def to_logical(x: int, y: int) -> QPoint:
         if native.contains(x, y):
             return QPoint(g.x() + round((x - g.x()) / dpr), g.y() + round((y - g.y()) / dpr))
     return QPoint(x, y)
-
-
-class FloatingBar(QWidget):
-    """Opens with the hotkey: what it heard, the live token meter, a text box and Stop."""
-    submitted = Signal(str)
-    stop_pressed = Signal()
-    meter_clicked = Signal()
-
-    def __init__(self):
-        super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, False)
-        self.setObjectName("bar")
-        self.setStyleSheet("#bar{background:palette(window);border:1px solid palette(mid);border-radius:12px}")
-        self.heard = QLabel("Hold the hotkey and talk, or type below.")
-        self.heard.setWordWrap(True)
-        self.meter = QPushButton("0 in · 0 out")
-        self.meter.setFlat(True)
-        self.meter.setToolTip("Click for the breakdown")
-        self.meter.clicked.connect(self.meter_clicked)
-        self.box = QLineEdit()
-        self.box.setPlaceholderText("What do you need?")
-        self.box.returnPressed.connect(self._submit)
-        self.stop = QPushButton("Stop")
-        self.stop.setToolTip("Pull the cord (Esc twice)")
-        self.stop.clicked.connect(self.stop_pressed)
-        top = QHBoxLayout()
-        top.addWidget(self.heard, 1)
-        top.addWidget(self.meter)
-        row = QHBoxLayout()
-        row.addWidget(self.box, 1)
-        row.addWidget(self.stop)
-        layout = QVBoxLayout(self)
-        layout.addLayout(top)
-        layout.addLayout(row)
-        self.resize(620, 96)
-
-    def _submit(self):
-        text = self.box.text().strip()
-        if text:
-            self.box.clear()
-            self.submitted.emit(text)
-
-    def place(self):
-        screen = QGuiApplication.primaryScreen().availableGeometry()
-        self.move(screen.center().x() - self.width() // 2, screen.bottom() - self.height() - 40)
-
-    def popup(self):
-        self.place()
-        self.show()
-        self.raise_()
-        self.activateWindow()
-        self.box.setFocus()
-
-    def set_meter(self, text: str, level: str = "ok"):
-        colour = {"ok": "", "warn": "color:#c77700;", "stop": "color:#c0392b;"}[level]
-        self.meter.setStyleSheet(colour)
-        self.meter.setText(text)
 
 
 class Marker(QWidget):

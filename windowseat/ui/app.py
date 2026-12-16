@@ -1,4 +1,4 @@
-"""The Windows app: tray icon, hotkey, floating bar, action marker, approval cards, main window."""
+"""The Windows app: floating pill + panel over every app, tray icon, hotkey, marker, cards, settings window."""
 
 import sys
 from pathlib import Path
@@ -12,7 +12,8 @@ from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 from .. import config as cfg
 from .. import files, routines, usage
 from ..safety import Activity, Card, KillSwitch
-from .widgets import CardDialog, FloatingBar, Marker, Prompt, state_icon
+from .overlay import Panel, Pill, foreground_title, with_context
+from .widgets import CardDialog, Marker, Prompt, state_icon
 from .windows import FirstRun, MainWindow
 
 INSTANCE = "windowseat-app"
@@ -27,18 +28,20 @@ class Bridge(QObject):
     _marker = Signal(int, int)
     _meter = Signal(str, str)
     _ask = Signal(str, object, object)   # kind, payload, reply box
+    _done = Signal()
 
     def __init__(self, app: "WindowseatApp"):
         super().__init__()
         self.app = app
         self._last_meter = 0.0
         self._status.connect(app.set_status)
-        self._say.connect(lambda t: app.window.add("Windowseat", t))
+        self._say.connect(app.on_say)
         self._plan.connect(app.window.plan_box.setPlainText)
-        self._step.connect(lambda t: app.window.add("·", t))
+        self._step.connect(app.on_step)
         self._marker.connect(app.marker.point)
-        self._meter.connect(app.bar.set_meter)
+        self._meter.connect(app.panel.set_meter)
         self._ask.connect(app.answer, Qt.QueuedConnection)
+        self._done.connect(app.job_done)
 
     def _wait(self, kind, payload):
         box = {"done": threading.Event(), "value": None}
@@ -86,24 +89,35 @@ class WindowseatApp(QObject):
         self.last_report = None
         self.last_request = None
         self.last_meter = None
-        self.bar = FloatingBar()
+        hotkey = (self.data.get("voice") or {}).get("hotkey", "ctrl+alt+space")
+        self.pill = Pill()
+        self.panel = Panel(hotkey)
         self.marker = Marker()
+        self.looking_at = ""
+        self._job_title = ""
+        self._watch = QTimer(self, interval=400, timeout=self._track_foreground)
+        self._watch.start()
         self.window = MainWindow(self.file, self.data)
         self.bridge = Bridge(self)
         self.tray = QSystemTrayIcon(state_icon("idle"))
         self.tray.setToolTip("Windowseat: idle")
         menu = QMenu()
-        menu.addAction("Open", self.show_window)
+        menu.addAction("Ask…", self.open_panel)
+        menu.addAction("Settings and history", self.show_window)
         self.pause_action = menu.addAction("Pause", self.toggle_pause)
         menu.addAction("Stop", self.stop)
         menu.addSeparator()
         menu.addAction("Quit", self.quit)
         self.tray.setContextMenu(menu)
-        self.tray.activated.connect(lambda reason: reason == QSystemTrayIcon.Trigger and self.bar.popup())
+        self.tray.activated.connect(lambda reason: reason == QSystemTrayIcon.Trigger and self.toggle_panel())
         self.tray.show()
-        self.bar.submitted.connect(self.submit)
-        self.bar.stop_pressed.connect(self.stop)
-        self.bar.meter_clicked.connect(self.meter_details)
+        self.pill.clicked.connect(self.toggle_panel)
+        self.pill.stop_pressed.connect(self.stop)
+        self.panel.submitted.connect(self.submit)
+        self.panel.settings_pressed.connect(self.show_window)
+        self.panel.meter_clicked.connect(self.meter_details)
+        self.pill.place()
+        self.pill.show()
         self.window.submitted.connect(self.submit)
         self.window.undo_requested.connect(self.undo)
         self.window.routine_run.connect(lambda name: self.submit(f"run {name}"))
@@ -123,6 +137,7 @@ class WindowseatApp(QObject):
         except Exception as exc:
             self.hands = None
             self.bridge.say(f"Couldn't start the hands (Windows-MCP): {exc}")
+            self.set_status_async("attention")
 
     def start_voice(self):
         voice = self.data.get("voice") or {}
@@ -138,53 +153,57 @@ class WindowseatApp(QObject):
             self.voice.start()
         except Exception as exc:
             self.voice = None
-            self.window.add("Windowseat", f"Voice is off: {type(exc).__name__}. Typing still works.")
+            self.on_say(f"Voice is off: {type(exc).__name__}. Typing still works.")
 
     def _voice_start(self):
         from ..agent import SYSTEM
+        self._voice_title = foreground_title() or self.looking_at
         self.set_status_async("listening")
         self._base = usage.estimate("gpt-4o", [{"role": "system", "content": SYSTEM}])
-        QTimer.singleShot(0, self.bar.popup)
 
     def _voice_partial(self, text):
         from ..usage import Meter
         m = Meter()
         m.talking(self._base, text)
         self.bridge._meter.emit(m.line(), "ok")
-        QTimer.singleShot(0, lambda: self.bar.heard.setText(text or "Listening…"))
+        QTimer.singleShot(0, lambda: self.pill.set_text(text or "Listening…"))
 
     def _voice_final(self, text):
-        QTimer.singleShot(0, lambda: self.bar.heard.setText(text or "Didn't catch that."))
+        title = getattr(self, "_voice_title", "")
         if text:
-            QTimer.singleShot(0, lambda: self.submit(text))
+            QTimer.singleShot(0, lambda: self.submit(text, title))
         else:
             self.set_status_async("idle")
+            QTimer.singleShot(50, lambda: self.pill.set_text("Didn't catch that."))
 
     def set_status_async(self, state):
         self.bridge._status.emit(state)
 
     # --- jobs ---
 
-    @Slot(str)
-    def submit(self, text: str):
+    def submit(self, text: str, title: str = ""):
         if self.worker and self.worker.is_alive():
-            self.tray.showMessage("Windowseat", "Still working. Press Stop or Esc twice first.")
+            self.pill.set_text("Still working: Stop or Esc twice first")
             return
         found = routines.match(text)
         if found and found[0] == "save":
             if self.last_report and self.last_report.done:
                 routines.save(found[1]["name"], self.last_request, self.last_report.steps)
-                self.window.add("Windowseat", f"Saved as routine \"{found[1]['name']}\".")
+                self.on_say(f"Saved as routine \"{found[1]['name']}\".")
             else:
-                self.window.add("Windowseat", "Nothing to save yet: finish a job first.")
+                self.on_say("Nothing to save yet: finish a job first.")
             return
         if text.strip().lower() in ("undo that", "undo", "undo the last job"):
             self.undo()
             return
         routine = found[1] if found and found[0] == "run" else None
-        request = routine["goal"] if routine else text
+        request = routine["goal"] if routine else with_context(text, title)
         self.window.add("You", text)
-        self.bar.heard.setText(text)
+        self.panel.add("you", text)
+        self._job_title = title
+        self.panel.busy = True
+        self.panel.hide()  # fold into the pill so the agent can see and click everything
+        self.pill.set_state("working", text)
 
         def work():
             from ..agent import Agent
@@ -196,6 +215,7 @@ class WindowseatApp(QObject):
             except Exception as exc:
                 traceback.print_exc()
                 self.bridge.say(f"Something went wrong: {type(exc).__name__}: {exc}")
+                self.bridge._done.emit()
                 return
             self.last_report, self.last_request = report, request
             lines = [("Done: " if report.done else "Not finished: ") + report.summary]
@@ -210,6 +230,7 @@ class WindowseatApp(QObject):
             self.bridge._step.emit(f"[history] {request} — {'done' if report.done else 'not finished'}")
             QTimer.singleShot(0, lambda: self.window.history.addItem(
                 f"{request}  ·  {'done' if report.done else 'not finished'}  ·  {report.usage}"))
+            self.bridge._done.emit()
 
         self.worker = threading.Thread(target=work, daemon=True)
         self.worker.start()
@@ -231,9 +252,50 @@ class WindowseatApp(QObject):
         finally:
             box["done"].set()
 
+    # --- overlay ---
+
+    def _track_foreground(self):
+        title = foreground_title()
+        if title:
+            self.looking_at = title
+
+    def open_panel(self):
+        self.panel.open_near(self.pill, foreground_title() or self.looking_at)
+
+    def toggle_panel(self):
+        if self.panel.isVisible():
+            self.panel.hide()
+        elif not self.panel.busy:
+            self.open_panel()
+
+    @Slot(str)
+    def on_say(self, text: str):
+        self.window.add("Windowseat", text)
+        shown = "\n".join(line for line in text.splitlines() if not line.startswith("Tokens: "))
+        self.panel.add("them", shown or text)
+        if not self.panel.busy:
+            self.open_panel()
+
+    @Slot(str)
+    def on_step(self, text: str):
+        self.window.add("·", text)
+        if text.startswith("[history]"):
+            return
+        self.panel.add("step", text)
+        if self.pill.state in ("working", "paused"):
+            self.pill.set_text(text)
+
+    @Slot()
+    def job_done(self):
+        self.panel.busy = False
+        self.pill.set_state("idle")
+        self.panel.open_near(self.pill, self._job_title or self.looking_at)
+
     @Slot(str)
     def set_status(self, state: str):
-        self.tray.setIcon(state_icon(state))
+        if state != "working" or self.pill.state != "working":
+            self.pill.set_state(state)
+        self.tray.setIcon(state_icon(state if state in ("idle", "listening", "working", "paused") else "idle"))
         self.tray.setToolTip(f"Windowseat: {state}")
         self.pause_action.setText("Resume" if state == "paused" else "Pause")
 
@@ -255,7 +317,7 @@ class WindowseatApp(QObject):
         if CardDialog.ask(Card("Undo the last job's file changes?", last.stem, kind="files"),
                           self.activity.real_input_recent if self.activity._listeners else None):
             restored = files.undo(last)
-            self.window.add("Windowseat", f"Restored {len(restored)} item(s).")
+            self.on_say(f"Restored {len(restored)} item(s).")
 
     def meter_details(self):
         m = self.last_meter
@@ -283,6 +345,8 @@ class WindowseatApp(QObject):
         if self.hands:
             self.hands.close()
         self.tray.hide()
+        self.pill.hide()
+        self.panel.hide()
         self.qt.quit()
 
 
@@ -311,16 +375,16 @@ def main(config_path: str | None = None, tray_only: bool = False) -> int:
 
     def on_connect():
         conn = server.nextPendingConnection()
-        conn.readyRead.connect(lambda: (conn.readAll(), app.show_window()))
+        conn.readyRead.connect(lambda: (conn.readAll(), app.open_panel()))
     server.newConnection.connect(on_connect)
     if not app.data["accounts"]:
         FirstRun(app.file, app.data, app.submit).exec()
         app.reload()
         app.window.settings.refresh_accounts()
     if not tray_only:
-        app.show_window()
-    app.tray.showMessage("Windowseat", f"Ready. Hold {(app.data.get('voice') or {}).get('hotkey', 'ctrl+alt+space')} "
-                         "and talk, or click the tray icon.")
+        app.open_panel()
+    app.tray.showMessage("Windowseat", f"Ready. Click the pill, or hold "
+                         f"{(app.data.get('voice') or {}).get('hotkey', 'ctrl+alt+space')} and talk.")
     return qt.exec()
 
 
