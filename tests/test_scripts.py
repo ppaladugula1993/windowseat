@@ -25,7 +25,7 @@ def test_script_finds_no_api_keys(tmp_path, monkeypatch):
 def test_timeout_stops_script_and_children(tmp_path):
     marker = tmp_path / "child_alive"
     code = ("import subprocess, sys, time\n"
-            f"subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(3); open(r\"{marker}\", \"w\")'])\n"
+            f"subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(3); open(\"{marker.as_posix()}\", \"w\")'])\n"
             "time.sleep(60)\n")
     started = time.monotonic()
     result = scripts.run(code, ".py", str(tmp_path), scripts.fingerprint(code, ".py", str(tmp_path)), timeout=1)
