@@ -1,0 +1,120 @@
+# Windowseat config. Safe to commit: holds no secrets.
+# secrets:  field -> environment variable to try if Credential Manager has nothing
+# settings: plain values, passed to the platform as they are
+# model:    the model `windowseat ai test` uses for this account
+# Example accounts. `windowseat ai add` writes these for you; delete the ones you don't use.
+accounts:
+  anthropic:
+    platform: anthropic
+    secrets: {api_key: ANTHROPIC_API_KEY}
+    model: anthropic/claude-haiku-5-5
+  openai:
+    platform: openai
+    secrets: {api_key: OPENAI_API_KEY}
+  gemini:
+    platform: gemini
+    secrets: {api_key: GEMINI_API_KEY}
+  openrouter:
+    platform: openrouter
+    secrets: {api_key: OPENROUTER_API_KEY}
+  mimo:
+    platform: mimo
+    secrets: {api_key: XIAOMI_MIMO_API_KEY}
+  deepseek:
+    platform: deepseek
+    secrets: {api_key: DEEPSEEK_API_KEY}
+  qwen:
+    platform: qwen
+    secrets: {api_key: DASHSCOPE_API_KEY}
+    settings: {api_base: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"}
+  kimi:
+    platform: kimi
+    secrets: {api_key: MOONSHOT_API_KEY}
+  glm:
+    platform: glm
+    secrets: {api_key: ZAI_API_KEY}
+  minimax:
+    platform: minimax
+    secrets: {api_key: MINIMAX_API_KEY}
+    settings: {api_base: "https://api.minimax.io/v1"}
+  doubao:
+    platform: doubao
+    secrets: {api_key: ARK_API_KEY}
+  tencent:
+    platform: tencent
+    secrets: {api_key: TENCENT_API_KEY}
+  copilot:                             # GitHub login on first use
+    platform: copilot
+
+  azure-key:
+    platform: azure
+    secrets: {api_key: AZURE_API_KEY}
+    settings: {api_base: "https://NAME.openai.azure.com", api_version: "YOUR-VERSION"}
+  azure-work:
+    platform: azure
+    login: azure                       # uses az login, no key
+    settings: {api_base: "https://NAME.openai.azure.com", api_version: "YOUR-VERSION"}
+
+  aws-work:
+    platform: bedrock
+    settings: {aws_profile_name: work, aws_region_name: us-east-1}     # uses aws sso login, no key
+  aws-key:
+    platform: bedrock
+    secrets: {api_key: AWS_BEARER_TOKEN_BEDROCK}
+    settings: {aws_region_name: us-east-1}
+  aws-access-keys:
+    platform: bedrock
+    secrets: {aws_access_key_id: AWS_ACCESS_KEY_ID, aws_secret_access_key: AWS_SECRET_ACCESS_KEY}
+    settings: {aws_region_name: us-east-1}
+
+  vertex:
+    platform: vertex
+    settings: {vertex_project: my-project, vertex_location: global}
+  ollama:
+    platform: ollama
+    settings: {api_base: "http://localhost:11434"}
+  lmstudio:
+    platform: custom
+    settings: {api_base: "http://localhost:1234/v1"}
+
+# Format is account:model. The first is used. The next ones are tried only if it fails.
+roles:
+  fast: ["anthropic:anthropic/claude-haiku-5-5"]    # normal steps
+  smart: ["anthropic:anthropic/claude-opus-5-5"]    # plans multi-app jobs, takes over after 2 failed steps
+  # Mix platforms freely:
+  # fast:  ["aws-work:bedrock/us.anthropic.claude-haiku-5-5", "azure-work:azure/my-deployment"]
+  # A fallback on another account sends the same screen content to a second company.
+  # Leave it off unless both are approved.
+
+limits:
+  max_steps: 60            # then it stops and asks whether to continue
+  max_seconds: 600
+
+usage:
+  show: tokens_and_cost    # tokens | tokens_and_cost | off
+  warn_job_tokens: 200000
+  stop_job_tokens: 500000  # pauses and asks
+  daily_budget_usd: 2.00   # pauses and asks. Only counts models with a known price.
+
+voice:
+  hotkey: ctrl+alt+space
+  stt: local
+
+safety:
+  mode: confirm            # dry_run | confirm
+  new_apps: ask            # ask = any app, one yes the first time | block = listed apps only
+  admin: ask               # ask = approve each admin task | block = never. No "always allow" option.
+  new_sites: ask           # applies to typing and clicking, not to reading
+  allowed_apps: [notepad.exe, msedge.exe, explorer.exe]
+  allowed_sites: []
+  blocked_apps: [regedit.exe, powershell.exe, cmd.exe, WindowsTerminal.exe]  # add your password manager
+  blocked_sites: []        # add your bank, payroll, HR
+  folders: [~/Documents, ~/Downloads, ~/Desktop]   # add project folders here
+  file_changes: ask_per_job   # ask_per_job | ask_each
+  scripts: ask                # ask = approve each run | block
+  admin_scripts: block        # ask | block
+  backup_days: 30
+
+connections:               # optional, off until set up
+  email: none              # none | outlook | gmail
+  calendar: none

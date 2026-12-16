@@ -1,0 +1,29 @@
+[project]
+name = "windowseat"
+version = "0.1.0"
+description = "Windowseat: sit back, it flies your PC"
+requires-python = ">=3.11"
+dependencies = [
+    "litellm==1.113.5",
+    "keyring==25.7.0",
+    "ruamel.yaml==0.19.1",
+]
+
+[project.optional-dependencies]
+azure = ["azure-identity"]    # Microsoft Entra login (login: azure)
+vertex = ["google-auth"]      # Google Vertex AI
+dev = ["pytest"]
+
+[project.scripts]
+windowseat = "windowseat.cli:main"
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["windowseat"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore::UserWarning:pydantic.*", "ignore::DeprecationWarning"]
